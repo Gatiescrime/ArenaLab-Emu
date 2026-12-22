@@ -12,6 +12,7 @@ import time
 
 _LOCAL = Path(__file__).resolve().parent / 'local'
 _PROTO_LOCK = threading.Lock()
+_FIRST_FRAME_SECONDS = 5.
 _KEYS = {'back': 'GoBack', 'home': 'GoHome', 'appswitch': 'AppSwitch'}
 
 
@@ -89,12 +90,16 @@ class Display:
         self.info = dict(info)
         self.width, self.height = width, height
         self.native = (int(info['width']), int(info['height']))
+        self._target = (width, height)
+        self._restart = False
+        self._pixel_limit = max(width * height, 960 * 960)
         if min(width, height, *self.native) < 1 or width * height > 16_777_216:
             raise ValueError('Dimensions de rendu hors limites.')
         if any(not 1 <= int(info[k]) <= 65535 for k in ('grpc', 'port')):
             raise ValueError('Port AEMU incorrect.')
         self.error = ''
         self.transport = 'Connexion'
+        self.input_transport = 'Connexion'
         self._cv = threading.Condition()
         self._stop = False
         self._worker = self._stream = None
@@ -109,6 +114,20 @@ class Display:
                 self._worker = threading.Thread(target=self._run, name='AEMU-écran', daemon=True)
                 self._worker.start()
         return self
+
+    def resize(self, width, height):
+        """Modifier uniquement le flux de pixels, en gardant la session et les entrées."""
+        if min(width, height) < 1 or width * height > self._pixel_limit:
+            raise ValueError('Taille de flux hors limites.')
+        with self._cv:
+            if self._stop or self._target == (width, height):
+                return False
+            self._target = (width, height)
+            self._restart = True
+            active = self._stream
+        if active is not None:
+            active.cancel()
+        return True
 
     def latest(self):
         with self._cv:
@@ -150,9 +169,63 @@ class Display:
             self._cv.notify_all()
             return True
 
+    def _stream_inputs(self, client, pb, metadata):
+        """Envoyer les gestes en ordre sur une seule requête gRPC persistante."""
+        import grpc
+        ended = False
+        held = last_touch = None
+        consumed = False
+
+        def messages():
+            # gRPC appelle cet itérateur sur son propre thread.
+            nonlocal held, last_touch, consumed
+            while True:
+                with self._cv:
+                    self._cv.wait_for(lambda: self._events or self._stop or ended)
+                    if ended:
+                        return
+                    if self._stop:
+                        if held is None:
+                            return
+                        op, data = 'up', held
+                    else:
+                        op, data = self._events.popleft()
+                    consumed = True
+                    if op != 'key':
+                        held = data if op != 'up' else None
+                        last_touch = data
+                if op == 'key':
+                    key = pb.KeyboardEvent(key=data, eventType=pb.KeyboardEvent.keypress)
+                    yield pb.InputEvent(key_event=key)
+                else:
+                    yield pb.InputEvent(touch_event=self._contact(pb, data, op != 'up'))
+
+        self.input_transport = 'streamInputEvent'
+        try:
+            client.streamInputEvent(messages(), metadata=metadata)
+            if not self._stop:
+                raise RuntimeError('Flux de commandes fermé.')
+            return True
+        except Exception as exc:
+            with self._cv:
+                ended = True
+                self._cv.notify_all()
+            if not consumed and isinstance(exc, grpc.RpcError) and exc.code() == grpc.StatusCode.UNIMPLEMENTED:
+                return False
+            # Une commande déjà consommée ne doit jamais être rejouée. Une levée
+            # explicite est nécessaire même si le serveur coupe le flux en cours.
+            if last_touch is not None:
+                self._send(client, pb, metadata, last_touch, False)
+            raise
+
     def _inputs(self, client, pb, metadata):
         held = None
         try:
+            if (hasattr(pb, 'InputEvent') and hasattr(client, 'streamInputEvent')
+                    and os.environ.get('ARENALAB_UNARY_INPUT') != '1'
+                    and self._stream_inputs(client, pb, metadata)):
+                return
+            self.input_transport = 'sendTouch'
             while True:
                 with self._cv:
                     self._cv.wait_for(lambda: self._events or self._stop)
@@ -180,9 +253,13 @@ class Display:
                         self.error = 'Fin du contact Android non confirmée.'
 
     @staticmethod
-    def _send(client, pb, metadata, point, pressed):
+    def _contact(pb, point, pressed):
         finger = pb.Touch(x=point[0], y=point[1], identifier=0, pressure=512 if pressed else 0)
-        client.sendTouch(pb.TouchEvent(touches=[finger]), metadata=metadata, timeout=.6)
+        return pb.TouchEvent(touches=[finger])
+
+    @staticmethod
+    def _send(client, pb, metadata, point, pressed):
+        client.sendTouch(Display._contact(pb, point, pressed), metadata=metadata, timeout=.6)
 
     def _publish(self, reply, buf):
         width, height = reply.format.width, reply.format.height
@@ -200,7 +277,7 @@ class Display:
         now = time.monotonic()
         age = (time.time_ns() // 1000 - reply.timestampUs) / 1e6 if reply.timestampUs else 0.
         with self._cv:
-            if self._stop:
+            if self._stop or self._restart:
                 return
             self._sequence += 1
             self.transport = 'MMAP' if buf is not None else 'gRPC'
@@ -216,35 +293,71 @@ class Display:
             fmt.transport.handle = name
         stream = client.streamScreenshot(fmt, metadata=metadata)
         with self._cv:
-            if self._stop:
+            if self._stop or self._restart:
                 stream.cancel()
                 return
             self._stream = stream
+        # Limiter uniquement l'attente de la première image de cet abonnement.
+        # Un délai gRPC global interromprait aussi les écrans statiques.
+        pending, expired = True, False
+
+        def expire():
+            nonlocal expired
+            with self._cv:
+                if not pending or self._stop or self._restart or self._stream is not stream:
+                    return
+                expired = True
+            stream.cancel()
+
+        timer = threading.Timer(_FIRST_FRAME_SECONDS, expire)
+        timer.daemon = True
+        timer.start()
         try:
             for reply in stream:
-                if self._stop:
+                if self._stop or self._restart:
                     return
+                if pending:
+                    if not reply.format.width or not reply.format.height:
+                        continue
+                    with self._cv:
+                        if expired:
+                            break  # Ignorer toute réponse tardive de l'ancien flux.
+                        pending = False
+                    timer.cancel()
                 self._publish(reply, buf)
-            if not self._stop:
+            if not self._stop and not self._restart:
                 raise RuntimeError('Flux AEMU fermé.')
         finally:
-            stream.cancel()
+            timer.cancel()
             with self._cv:
                 self._stream = None
+            stream.cancel()
+            if expired and buf is None and not self._restart:
+                self._halt('La première image Android n’est pas arrivée dans le délai prévu.')
 
     def _video(self, client, pb, metadata):
-        if os.name == 'nt':
+        shared = os.name == 'nt'
+        while not self._stop:
+            with self._cv:
+                self.width, self.height = self._target
+                self._restart = False
             try:
-                with _mapping(self.width * self.height * 3) as (name, buf):
-                    self._read(client, pb, metadata, name, buf)
+                if shared:
+                    with _mapping(self.width * self.height * 3) as (name, buf):
+                        self._read(client, pb, metadata, name, buf)
+                else:
+                    self._read(client, pb, metadata)
+                if not self._restart:
                     return
             except Exception:
-                # Si le serveur ou le système refuse la mémoire partagée, redemander
-                # explicitement les pixels inline. Même adresse et authentification.
                 if self._stop:
                     return
-        if not self._stop:
-            self._read(client, pb, metadata)
+                if self._restart:
+                    continue
+                if not shared:
+                    raise
+                # Le refus de MMAP entraîne un repli sur le même canal authentifié.
+                shared = False
 
     def _run(self):
         stage = 'Serveur AEMU authentifié indisponible.'
@@ -259,7 +372,7 @@ class Display:
                 return
             stage = 'Accès au serveur gRPC local refusé ou indisponible.'
             options = [('grpc.enable_http_proxy', 0),
-                       ('grpc.max_receive_message_length', self.width * self.height * 3 + 65536)]
+                       ('grpc.max_receive_message_length', self._pixel_limit * 3 + 65536)]
             with grpc.insecure_channel('127.0.0.1:' + str(int(self.info['grpc'])), options=options) as channel:
                 client = Controller(channel)
                 client.getStatus(Empty(), metadata=metadata, timeout=3)

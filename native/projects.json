@@ -1,0 +1,248 @@
+[
+  {
+    "path": "external/libslirp",
+    "repo": "trusty/external/qemu-libslirp",
+    "revision": "e09727b062796b48fff0c002a58e1a556dfb1797"
+  },
+  {
+    "path": "external/abseil-cpp",
+    "repo": "platform/external/abseil-cpp",
+    "revision": "000dabbd0c985dae5c40eb3a9531d4c8ee3f9d18"
+  },
+  {
+    "path": "external/angle",
+    "repo": "platform/external/angle",
+    "revision": "901e32aa9923b05c3a2af846f8a28fc79c93d0be"
+  },
+  {
+    "path": "external/astc-codec",
+    "repo": "platform/external/astc-codec",
+    "revision": "4236e7b5e743d0c61d63f8cd62f4b8066619dfd2"
+  },
+  {
+    "path": "external/boringssl",
+    "repo": "platform/external/boringssl",
+    "revision": "fc236626651b11efd5275496f2d1c6f9e03c224b"
+  },
+  {
+    "path": "external/cares",
+    "repo": "platform/external/c-ares",
+    "revision": "42cf8dee534419f1826f474d2f5fd67ac94a1706"
+  },
+  {
+    "path": "external/crashpad",
+    "repo": "platform/external/crashpad",
+    "revision": "1967b1e3f928ce7660abc0966954c03e695011d6"
+  },
+  {
+    "path": "external/curl",
+    "repo": "platform/external/curl",
+    "revision": "1da4b04273638c8afe6f88bd7a7ccfb693640773"
+  },
+  {
+    "path": "external/dtc",
+    "repo": "platform/external/dtc",
+    "revision": "7367c9eec61dc197227a55fc09a0338ea23b3a26"
+  },
+  {
+    "path": "external/fmtlib",
+    "repo": "platform/external/fmtlib",
+    "revision": "5c3be171cb6f4639b8a6ae353d84f28a84ea2ba1"
+  },
+  {
+    "path": "external/gfxstream-protocols",
+    "repo": "platform/external/gfxstream-protocols",
+    "revision": "9a62a416eece25877e82051d91c53c8b7ee13a48"
+  },
+  {
+    "path": "external/googletest",
+    "repo": "platform/external/googletest",
+    "revision": "0c3150bef6ad2ddf2ea0555b627895f4a75f8cdb"
+  },
+  {
+    "path": "external/google-benchmark",
+    "repo": "platform/external/google-benchmark",
+    "revision": "aa692a5e4f51d82f24991b2c51d1ee00a2f28452"
+  },
+  {
+    "path": "external/google-breakpad",
+    "repo": "platform/external/google-breakpad",
+    "revision": "9d85e9d9d70ce17afe0f5581d62b737030e1777b"
+  },
+  {
+    "path": "external/grpc",
+    "repo": "platform/external/grpc-grpc",
+    "revision": "fea7de5acfa2da17203f8eea78f974b41bcb6807"
+  },
+  {
+    "path": "external/libusb",
+    "repo": "platform/external/libusb",
+    "revision": "23f123a3f531572d14a253db3451c950e21d2447"
+  },
+  {
+    "path": "external/libpng",
+    "repo": "platform/external/libpng",
+    "revision": "4b6fc2c640e543a39f16916b78bfc3e0ba9e8caa"
+  },
+  {
+    "path": "external/libxml2",
+    "repo": "platform/external/libxml2",
+    "revision": "27570c2a5b96dc5aea1a0085f610f37ab744f643"
+  },
+  {
+    "path": "external/lz4",
+    "repo": "platform/external/lz4",
+    "revision": "c72b73807a8b8760cf90e7cbfb7a7c21f7a2c3a9"
+  },
+  {
+    "path": "external/protobuf",
+    "repo": "platform/external/protobuf",
+    "revision": "623d88a75a0b17ad2cc4be8fa79c3b97e7384a40"
+  },
+  {
+    "path": "external/perfetto",
+    "repo": "platform/external/perfetto",
+    "revision": "37518c39e3db120322359090db3d54f6ac100078"
+  },
+  {
+    "path": "external/qemu",
+    "repo": "platform/external/qemu",
+    "revision": "6903ee982ca2367a4610f78a8c6a0c91bcab92e1"
+  },
+  {
+    "path": "external/regex-re2",
+    "repo": "platform/external/regex-re2",
+    "revision": "3b76205b4a5ab7fd9a11df8ac930d21cf52ad189"
+  },
+  {
+    "path": "external/glib",
+    "repo": "platform/external/bluetooth/glib",
+    "revision": "9f3ee561eee2bc195845201a4931d4709ff597e5"
+  },
+  {
+    "path": "external/tinyobjloader",
+    "repo": "platform/external/tinyobjloader",
+    "revision": "c065dfd9405950cb63e427be05d7e10a9cf5e4d3"
+  },
+  {
+    "path": "external/virglrenderer",
+    "repo": "platform/external/virglrenderer",
+    "revision": "5d6e453751926c5209c7bad5ef7a6285feef5bb6"
+  },
+  {
+    "path": "external/nasm",
+    "repo": "platform/external/nasm",
+    "revision": "8d91dd49f13808eb2c9a25f899edcfef6f5930d7"
+  },
+  {
+    "path": "external/wpa_supplicant_8",
+    "repo": "platform/external/wpa_supplicant_8",
+    "revision": "db64ab725acee6991a7ee9746d960731cca0b563"
+  },
+  {
+    "path": "external/zlib",
+    "repo": "platform/external/zlib",
+    "revision": "5a4f1701693dff36e495d13dd14b70e15abe0d01"
+  },
+  {
+    "path": "hardware/google/aemu",
+    "repo": "platform/hardware/google/aemu",
+    "revision": "d6b17627b7d2b33fb618fdbc732349759350eef0"
+  },
+  {
+    "path": "hardware/google/gfxstream",
+    "repo": "platform/hardware/google/gfxstream",
+    "revision": "2e779ab2e48b81dcde3f2f70426331ae654a7f6f"
+  },
+  {
+    "path": "prebuilts/android-emulator-build/common",
+    "repo": "platform/prebuilts/android-emulator-build/common",
+    "revision": "b579b2640990165b9b0a654c1d0c77156229c44a",
+    "sparse": [
+      "**/windows_msvc-x86_64/",
+      "**/windows-x86_64/",
+      "**/windows-x86/",
+      "/msvc/",
+      "/virtualscene/",
+      "/vulkan/include/",
+      "/skins/",
+      "/testdata/",
+      "/ANGLE/include/",
+      "/ffmpeg/include/",
+      "/automation/",
+      "/android-device-hub/"
+    ]
+  },
+  {
+    "path": "prebuilts/android-emulator-build/mesa",
+    "repo": "platform/prebuilts/android-emulator-build/mesa",
+    "revision": "be7c00f399b415511d73308f0af0c0310512aced",
+    "sparse": [
+      "/windows_msvc-x86_64/"
+    ]
+  },
+  {
+    "path": "prebuilts/android-emulator-build/qemu-android-deps",
+    "repo": "platform/prebuilts/android-emulator-build/qemu-android-deps",
+    "revision": "b06aee625002d0738c5576bbf437b9378229bef0",
+    "sparse": [
+      "/windows_msvc-x86_64/"
+    ]
+  },
+  {
+    "path": "prebuilts/android-emulator-build/qt",
+    "repo": "platform/prebuilts/android-emulator-build/qt",
+    "revision": "f2d41b8d15c2a628e95c2e755ed92186d03b763c",
+    "sparse": [
+      "/windows_msvc-x86_64/"
+    ]
+  },
+  {
+    "path": "device/google/cuttlefish",
+    "repo": "device/google/cuttlefish",
+    "revision": "f10fd5838f6d476ccc69385fc4b139e9d1622497"
+  },
+  {
+    "path": "tools/netsim",
+    "repo": "platform/tools/netsim",
+    "revision": "46f6b6426238251ac1bb893ccedd4c193efc1f7b"
+  },
+  {
+    "path": "tools/rootcanal",
+    "repo": "platform/tools/rootcanal",
+    "revision": "fa49392d7292a887d3d9463d5482da4ed9a55a87"
+  },
+  {
+    "path": "prebuilts/clang/host/windows-x86",
+    "repo": "platform/prebuilts/clang/host/windows-x86",
+    "revision": "6d3d8d7464a3992904597733d6a2099dcb5a0639",
+    "sparse": [
+      "/clang-r596125/"
+    ]
+  },
+  {
+    "path": "external/tink",
+    "repo": "platform/external/tink",
+    "revision": "f416fdeb6d1ebafda566d4ecff80eace51a750f2"
+  },
+  {
+    "path": "external/rapidjson",
+    "repo": "platform/external/rapidjson",
+    "revision": "83e7db18b593bd0086db0455798a46cffb9ebe70"
+  },
+  {
+    "path": "external/webrtc",
+    "repo": "platform/external/webrtc",
+    "revision": "34c5ae008bf811fce3006818f26f922b3647237a"
+  },
+  {
+    "path": "external/flatbuffers",
+    "repo": "platform/external/flatbuffers",
+    "revision": "80513bb30f1f679e6d0313e27015cda7de295e95"
+  },
+  {
+    "path": "tools/emulator",
+    "repo": "platform/tools/emulator",
+    "revision": "7b0872760ffffd9637ce7d1609afb6abd2e6bbd4"
+  }
+]

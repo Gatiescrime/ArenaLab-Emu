@@ -20,7 +20,7 @@ class RuntimeTests(unittest.TestCase):
         self.sdk, self.home = base / "SDK local", base / "profiles"
         self.path = base / "Temp"
         self.patch_env = patch.dict(os.environ, {
-            "ARENALAB_SDK": str(self.sdk), "ARENALAB_EMU_HOME": str(self.home),
+            "ARENALAB_ENGINE": "sdk", "ARENALAB_SDK": str(self.sdk), "ARENALAB_EMU_HOME": str(self.home),
             "TEMP": str(self.path), "TMP": str(self.path), "LOCALAPPDATA": str(base),
             "ADB_SERVER_SOCKET": "tcp:other:1234", "ANDROID_SERIAL": "foreign",
         })
@@ -175,10 +175,12 @@ class RuntimeTests(unittest.TestCase):
 
     def test_stop_selected_instance_only(self):
         self.discovery_file()
-        self.listeners.side_effect = [self.live, self.live, {5041: 40}]
+        self.listeners.side_effect = [self.live, self.live, self.live, {5041: 40}]
         self.run.side_effect = [Mock(returncode=0, stdout=self.cfg["avd"]),
+                                Mock(returncode=0, stdout=""),
                                 Mock(returncode=0, stdout="OK")]
         r.stop("portrait")
+        self.assertEqual(self.run.call_args_list[-2].args[0][-2:], ["shell","sync"])
         self.assertEqual(self.run.call_args.args[0][1:],
                          ["-P", "5041", "-s", "emulator-5610", "emu", "kill"])
 

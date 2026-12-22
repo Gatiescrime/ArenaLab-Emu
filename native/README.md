@@ -37,7 +37,9 @@ Le chemin implicite est `local/sources/external/qemu` à la racine du dépôt. L
 
 Vérifié sur ce poste avec MSVC 14.44 x64, C++17, niveau d’avertissements 4 et avertissements traités comme erreurs. Le test vérifie deux lignes synthétiques de quinze champs chacune, dont la gestion d’un flux sans compteur, les notifications regroupées, les tentatives sans image disponible, l’écriture vide, l’échec d’écriture, la non-régression des durées et un compteur dépassant 32 bits. Le test n’établit pas que le service complet se compile ni que les durées sont exactes en exécution réelle.
 
-## Intégration dans une construction ultérieure
+## Intégration
+
+La [procédure Windows](BUILD.md) reprend les deux correctifs et le moteur graphique de la même révision. Voir aussi le [second correctif natif](MMAP-Events.md).
 
 La [procédure Windows du projet amont](https://android.googlesource.com/platform/external/qemu/+/6903ee982ca2367a4610f78a8c6a0c91bcab92e1/android/docs/WINDOWS-DEV.md) suppose un arbre de construction complet. Prévoir les dépendances du manifeste, les outils Windows, les composants ATL et MFC, les en-têtes DISM de l’ADK et la gestion des liens symboliques.
 

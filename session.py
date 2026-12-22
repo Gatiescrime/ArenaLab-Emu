@@ -1,5 +1,6 @@
 """Coordonnées de l'écran et session Android de la fenêtre ArenaLab."""
 from dataclasses import dataclass
+from math import gcd
 from pathlib import Path
 import subprocess as sp
 
@@ -13,6 +14,23 @@ class Viewport:
     native_w: int
     native_h: int
 
+    @staticmethod
+    def stream_size(w, h, native_w, native_h, limit=960):
+        """Demander à AEMU des pixels à l’échelle de la fenêtre, au rapport exact."""
+        if min(native_w, native_h, limit) < 1:
+            raise ValueError("Écran de taille nulle")
+        if min(w,h) < 2:
+            # La fenêtre peut être en cours de création au premier abonnement.
+            w = h = limit
+        divisor = gcd(native_w, native_h)
+        x, y = native_w // divisor, native_h // divisor
+        n = min(divisor, limit // max(x,y), w // x, h // y)
+        if n > 0:
+            return x*n, y*n
+        # Proportions non usuelles sans multiple entier dans la zone disponible.
+        scale = min(1., limit/max(native_w,native_h), w/native_w, h/native_h)
+        return max(1, round(native_w*scale)), max(1, round(native_h*scale))
+
     @classmethod
     def fit(cls, w, h, native_w, native_h):
         if min(w,h,native_w,native_h)<=0:
@@ -20,6 +38,14 @@ class Viewport:
         scale=min(w/native_w,h/native_h)
         x,y=max(1,round(scale*native_w)),max(1,round(scale*native_h))
         return cls((w-x)//2,(h-y)//2,x,y,native_w,native_h)
+
+    @classmethod
+    def for_frame(cls, w, h, native_w, native_h, rgb_w, rgb_h):
+        """Afficher à 1:1 dans la petite marge laissée par un palier de taille."""
+        v = cls.fit(w, h, native_w, native_h)
+        if 0 <= v.width-rgb_w < 16 and 0 <= v.height-rgb_h < 16:
+            return cls((w-rgb_w)//2, (h-rgb_h)//2, rgb_w, rgb_h, native_w, native_h)
+        return v
 
     def convert(self,x,y,*,clamp=False):
         x-=self.left

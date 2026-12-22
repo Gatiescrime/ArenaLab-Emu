@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import ctypes
+if __package__:
+    from . import engine as native
+else:
+    import engine as native
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -37,7 +41,8 @@ def _config(profile):
     sdk=Path(os.environ.get('ARENALAB_SDK') or (configured.read_text('utf-8-sig').strip()
              if configured.is_file() else _LOCAL/'sdk')).expanduser().resolve()
     home = Path(os.environ.get("ARENALAB_EMU_HOME") or _LOCAL / "emu-v1").expanduser().resolve()
-    return dict(specs[profile], profile=profile, sdk=str(sdk), home=str(home),
+    engine, directory = native.engine_for(sdk, _LOCAL)
+    return dict(specs[profile], engine=engine, engine_dir=str(directory), profile=profile, sdk=str(sdk), home=str(home),
                 port=_PORT, adb=_ADB, grpc=_GRPC, serial=_SERIAL,
                 running=False, booted=False, error="")
 
@@ -54,6 +59,8 @@ def _environment(cfg):
                ANDROID_USER_HOME=str(home / "user"), ANDROID_EMULATOR_HOME=str(home / "user"),
                ANDROID_AVD_HOME=str(home / "avd"), ANDROID_ADB_SERVER_PORT=str(_ADB),
                ADB_LOCAL_TRANSPORT_MAX_PORT=str(_PORT + 1), ADB_MDNS_AUTO_CONNECT="0")
+    if cfg["engine"] == native.BUILD:
+        env.setdefault("ARENAEMU_MMAP_EVENTS", "1")
     return env
 
 
@@ -168,8 +175,11 @@ def _discovery(cfg, listeners):
     pid = listeners.get(_GRPC)
     if not pid or any(listeners.get(p) != pid for p in _AVD_PORTS):
         raise RuntimeError("Ports AEMU indisponibles ou utilisés par une autre instance.")
-    sdk_dir = Path(cfg["sdk"]) / "emulator"
-    if not _executable(pid).is_relative_to(sdk_dir.resolve()):
+    sdk_dir = Path(cfg["engine_dir"])
+    owner = _executable(pid)
+    if cfg["engine"] == native.BUILD and owner != (sdk_dir / native.CORE).resolve():
+        raise RuntimeError("Le processus ne correspond pas au moteur ArenaLab sélectionné.")
+    if not owner.is_relative_to(sdk_dir.resolve()):
         raise RuntimeError("Processus étranger au SDK sélectionné.")
     roots = [Path(os.environ[k]) for k in ("TEMP", "TMP") if os.environ.get(k)]
     if os.environ.get("LOCALAPPDATA"):
@@ -242,11 +252,17 @@ def _exclusive(cfg):
 
 
 def _launch(cfg):
-    exe = Path(cfg["sdk"]) / "emulator" / "emulator.exe"
+    exe = Path(cfg["engine_dir"]) / native.LAUNCHER
+    if cfg["engine"] == native.BUILD:
+        native.verify(exe.parent)
+    rate = os.environ.get("ARENALAB_HZ", "60")
+    if rate not in ("60", "90", "120"):
+        raise ValueError("Fréquence acceptée de 60, 90 ou 120 Hz")
+    timing = [] if rate=="60" else ["-vsync-rate",rate]
     return subprocess.Popen(
         [str(exe), "-avd", cfg["avd"], "-port", str(_PORT), "-accel", "on",
          "-gpu", "host", "-no-window", "-no-audio", "-no-snapshot", "-no-metrics",
-         "-no-boot-anim", "-grpc", str(_GRPC), "-grpc-use-token"],
+         "-no-boot-anim", *timing, "-grpc", str(_GRPC), "-grpc-use-token"],
         env=_environment(cfg), cwd=cfg["home"], stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=_HIDDEN)
 
@@ -254,7 +270,7 @@ def _launch(cfg):
 def start(profile: str, log=print) -> dict:
     cfg = _config(profile)
     sdk = Path(cfg["sdk"])
-    for f in (_adb_path(cfg), sdk / "emulator" / "emulator.exe", sdk / _IMAGE / "system.img"):
+    for f in (_adb_path(cfg), Path(cfg["engine_dir"]) / native.LAUNCHER, sdk / _IMAGE / "system.img"):
         if not f.is_file():
             raise FileNotFoundError(f"SDK Android incomplet. Fichier requis : {f}")
     with _exclusive(cfg):
@@ -275,7 +291,7 @@ def start(profile: str, log=print) -> dict:
             _prepare(cfg)
             if _AVD_PORTS & _listeners().keys():
                 raise RuntimeError("Les ports AEMU ont été réservés par une autre instance.")
-            log(f"Démarrage de {cfg['avd']} sur {_PORT}")
+            log(f"Démarrage de {cfg['avd']} sur {_PORT} · {cfg['engine']}")
             proc = _launch(cfg)
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
@@ -301,6 +317,10 @@ def stop(profile: str) -> None:
         _require_name(cfg)
         if _listeners() != ports:
             raise RuntimeError("Les ports ont changé pendant le contrôle. Arrêt annulé.")
+        # Android may still have buffered package metadata or app state.
+        _adb(cfg, "shell", "sync")
+        if _listeners() != ports:
+            raise RuntimeError("Les ports ont changé pendant la synchronisation.")
         _adb(cfg, "emu", "kill")
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:

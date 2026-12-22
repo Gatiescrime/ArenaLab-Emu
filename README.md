@@ -1,8 +1,28 @@
 # ArenaLab Emu
 
-Un environnement Android pour tester des applications et des jeux sur Windows. Une fenêtre, trois appareils virtuels persistants, un écran RGB et des commandes manuelles. Interface en français.
+Un environnement Android pour tester des applications et des jeux sur Windows. Une fenêtre, trois appareils virtuels persistants, un écran RGB et des commandes locales. Interface en français.
 
-**Version 0.1.0 expérimentale** · [Licence MIT](LICENSE) · [Instrumentation native facultative](native/README.md)
+**Version 0.2.0 expérimentale** · [Licence MIT](LICENSE) · [Instrumentation native facultative](native/README.md)
+
+## Vue compacte et contrôle
+
+Lancer `Vue.cmd` pour ouvrir l’écran Android en portrait. La croix détache la vue et laisse Android tourner. Le bouton **Arrêter** ferme aussi l’appareil. `ArenaLab-Emu.cmd` conserve le choix des profils, la télémétrie et l’installation d’APK. Le titre indique le moteur sélectionné.
+
+Le client `control.py` accepte un objet JSON par ligne sur l’entrée standard et renvoie un objet par ligne. Le processus réutilise le canal gRPC local et vérifie l’appareil à chaque commande. Il ne crée pas de service réseau supplémentaire. Les actions disponibles sont `status`, `start`, `stop`, `view`, `frame`, `tap`, `swipe`, `key`, `launch` et `install`. La vue en direct utilise le flux vidéo. Seule la demande explicite `frame` produit un PNG ponctuel en mémoire. Éviter les écrans de saisie confidentiels. Ne pas piloter simultanément le doigt depuis deux clients.
+
+```powershell
+'{"action":"status","profile":"portrait"}' | .\local\venv\Scripts\python.exe -B -X utf8 -u control.py
+```
+
+Les gestes utilisent les coordonnées natives de l’appareil, avec l’origine en haut à gauche. Un toucher attend `x,y`. Un balayage ajoute `x2,y2,ms`. Les touches disponibles sont `home`, `back` et `appswitch` via le champ `key`. Le lancement d’une application prend un identifiant `package` et l’installation un chemin absolu Windows `path`. Chaque commande porte sur le profil indiqué. Un acquittement gRPC confirme le transport. Vérifier l’effet dans l’application avant de répéter un geste.
+
+## Réglages
+
+- Le [guide de compilation](native/BUILD.md) décrit le moteur local et le retour au SDK. L’installation standard conserve le SDK. Le choix du moteur compilé demande une distribution locale vérifiée.
+- `ARENALAB_UNARY_INPUT=1` force les commandes unitaires dans la fenêtre. Le flux persistant est activé par défaut. Les mouvements consécutifs peuvent être regroupés.
+- `ARENAEMU_MMAP_EVENTS=0` désactive le regroupement natif des événements de rendu et de rotation dans le moteur local.
+- `ARENALAB_HZ` accepte 60, 90 ou 120 pour le démarrage suivant. Le débit réellement observé dépend de la charge de la machine, de l’application et de son orientation.
+- La fenêtre adapte la taille du flux à sa surface visible. Si aucune première image ne parvient en cinq secondes, le client essaie le transport RGB gRPC. Le délai s’arrête dès qu’un premier rendu est disponible.
 
 ## Architecture
 
@@ -43,7 +63,7 @@ L’image AOSP fournie ne contient ni Play Store ni services Google. Cette premi
 
 ## Choix techniques
 
-Le service de rendu AEMU expose [un flux RGB et un transport par mémoire partagée](https://android.googlesource.com/platform/hardware/google/aemu/+/d6b17627b7d2b33fb618fdbc732349759350eef0/protos/services/emulator-controller/emulator_controller.proto). Sous Windows, [l’implémentation amont](https://android.googlesource.com/platform/hardware/google/aemu/+/d6b17627b7d2b33fb618fdbc732349759350eef0/base/SharedMemory_win32.cpp) donne aux régions de mémoire nommées le préfixe `SHM_`. Le client crée une région privée temporaire, récupère le dernier rendu complet et redimensionne l’image pour l’interface. Le transport direct économise l’étape d’encodage vidéo. Une copie non atomique reste possible pendant l’écriture du rendu suivant.
+Le service de rendu AEMU expose [un flux RGB et un transport par mémoire partagée](https://android.googlesource.com/platform/hardware/google/aemu/+/d6b17627b7d2b33fb618fdbc732349759350eef0/protos/services/emulator-controller/emulator_controller.proto). Sous Windows, [l’implémentation amont](https://android.googlesource.com/platform/hardware/google/aemu/+/d6b17627b7d2b33fb618fdbc732349759350eef0/base/SharedMemory_win32.cpp) donne aux régions de mémoire nommées le préfixe `SHM_`. Le client crée une région privée temporaire, récupère le dernier rendu disponible et redimensionne l’image pour l’interface. Le transport direct économise l’étape d’encodage vidéo. Une copie non atomique reste possible pendant l’écriture du rendu suivant.
 
 La cadence indique les images reçues par le client. Le délai affiché estime l’âge de la trame à la lecture par l’interface, à partir de l’horodatage AEMU. Il ne couvre ni tout le dessin Android, ni la présentation physique du moniteur, ni un aller-retour tactile. Pour limiter le coût sur l’hôte, le flux est demandé avec au maximum 960 pixels sur le grand côté. Les coordonnées transmises correspondent aux pixels natifs de l’appareil.
 
@@ -61,4 +81,4 @@ Les tests hors ligne vérifient les conversions de coordonnées, les trois forma
 
 ## Licence
 
-Le code original de l’interface et du lanceur est sous [licence MIT](LICENSE). Le dossier `native/` contient un correctif séparé et son test sous [licence Apache-2.0](native/LICENSE-APACHE-2.0.txt). Les composants du SDK, QEMU, les images système et les dépendances conservent leurs licences respectives. Ce projet indépendant ne distribue pas leurs binaires.
+Le code original de l’interface et du lanceur est sous [licence MIT](LICENSE). Le dossier `native/` contient deux correctifs et leurs tests sous [licence Apache-2.0](native/LICENSE-APACHE-2.0.txt). Les composants du SDK, QEMU, les images système et les dépendances conservent leurs licences respectives. Ce projet indépendant ne distribue pas leurs binaires.

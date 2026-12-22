@@ -1,0 +1,150 @@
+diff --git a/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/EmulatorService.cpp b/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/EmulatorService.cpp
+--- a/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/EmulatorService.cpp
++++ b/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/EmulatorService.cpp
+@@ -16,2 +16,4 @@
+ #include "ArenaEmuStreamStats.h"
++// Modified by ArenaLab contributors for opt-in mapped events (Apache-2.0).
++#include "ArenaEmuMappedEvents.h"
+ #include "android/avd/BugreportInfo.h"
+@@ -848,2 +850,4 @@
+         // TODO(jansen): Move to ScreenshotUtils.
++        // Declared before frameListener to unregister the renderer first.
++        std::unique_ptr<arenaemu::MappedEvents> mappedEvents;
+         std::unique_ptr<EventWaiter> frameEvent;
+@@ -856,3 +860,12 @@
+             // Fast mode..
+-            frameEvent = std::make_unique<EventWaiter>();
++            if (request->transport().channel() == ImageTransport::MMAP &&
++                (request->format() == ImageFormat::RGB888 ||
++                 request->format() == ImageFormat::RGBA8888) &&
++                System::get()->envGet("ARENAEMU_MMAP_EVENTS") == "1") {
++                mappedEvents = std::make_unique<arenaemu::MappedEvents>(
++                        &android_hw_sensors_register_callback,
++                        &android_hw_sensors_unregister_callback);
++            } else {
++                frameEvent = std::make_unique<EventWaiter>();
++            }
+             frameListener = std::make_unique<RaiiEventListener<
+@@ -861,3 +874,7 @@
+                     [&](const gfxstream::FrameBufferChangeEvent state) {
+-                        frameEvent->newEvent();
++                        if (mappedEvents) {
++                            mappedEvents->onFrame();
++                        } else {
++                            frameEvent->newEvent();
++                        }
+                     });
+@@ -872,6 +889,8 @@
+         std::unique_ptr<EventWaiter> sensorEvent;
+-        sensorEvent = std::make_unique<EventWaiter>(
+-                &android_hw_sensors_register_callback,
+-                &android_hw_sensors_unregister_callback);
++        if (!mappedEvents) {
++            sensorEvent = std::make_unique<EventWaiter>(
++                    &android_hw_sensors_register_callback,
++                    &android_hw_sensors_unregister_callback);
++        }
+-
++
+         // Track percentiles, and report if we have seen at least 32 frames.
+@@ -888,9 +907,14 @@
+             // emulator shutdown).
+-            auto framesArrived = frameEvent->next(kTimeToWaitForFrame);
+-
+-            // Also check for sensor change events, and send a new frame
+-            // if needed. It is possible for the sensor state to change
+-            // without a new frame being rendered.
+-            auto sensorsChanged = sensorEvent->next(std::chrono::milliseconds(0));
++            std::uint64_t framesArrived;
++            bool sensorsChanged;
++            if (mappedEvents) {
++                const auto batch = mappedEvents->next(kTimeToWaitForFrame);
++                framesArrived = batch.frames;
++                sensorsChanged = batch.sensors;
++            } else {
++                framesArrived = frameEvent->next(kTimeToWaitForFrame);
++                sensorsChanged =
++                        sensorEvent->next(std::chrono::milliseconds(0)) != 0;
++            }
+-
++
+             if ((framesArrived || sensorsChanged || firstTime) && !context->IsCancelled()) {
+diff --git a/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/ArenaEmuMappedEvents.h b/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/ArenaEmuMappedEvents.h
+new file mode 100644
+--- /dev/null
++++ b/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/ArenaEmuMappedEvents.h
+@@ -0,0 +1,74 @@
++// Copyright 2026 ArenaLab contributors
++// SPDX-License-Identifier: Apache-2.0
++#pragma once
++
++#include <chrono>
++#include <condition_variable>
++#include <cstdint>
++#include <mutex>
++
++namespace arenaemu {
++
++// One consumer (the streaming RPC), two notification sources. A sensor
++// change can update orientation even when there is no new rendered frame.
++class MappedEvents final {
++public:
++    using Register = void (*)(void (*)(void*), void*);
++    using Remove = void (*)(void*);
++
++    struct Batch {
++        std::uint64_t frames = 0;
++        bool sensors = false;
++    };
++
++    MappedEvents(Register add, Remove remove) : mRemove(remove) {
++        add(&MappedEvents::onSensor, this);
++    }
++    ~MappedEvents() { mRemove(this); }
++    MappedEvents(const MappedEvents&) = delete;
++    MappedEvents& operator=(const MappedEvents&) = delete;
++
++    void onFrame() { signal(true); }
++
++    Batch next(std::chrono::milliseconds timeout) {
++        std::unique_lock<std::mutex> lock(mMutex);
++        // The guest may already have painted a static screen. Only skip
++        // the first wait, even if the first capture fails its precondition.
++        if (!mInitial && !pending()) {
++            mReady.wait_for(lock, timeout, [this] { return pending(); });
++        }
++        mInitial = false;
++        Batch result = mPending;
++        mPending = {};
++        return result;
++    }
++
++private:
++    static void onSensor(void* opaque) {
++        static_cast<MappedEvents*>(opaque)->signal(false);
++    }
++
++    bool pending() const { return mPending.frames != 0 || mPending.sensors; }
++
++    void signal(bool rendered) {
++        bool wake;
++        {
++            std::lock_guard<std::mutex> lock(mMutex);
++            wake = !pending();
++            if (rendered) {
++                ++mPending.frames;
++            } else {
++                mPending.sensors = true;
++            }
++        }
++        if (wake) mReady.notify_one();
++    }
++
++    const Remove mRemove;
++    std::mutex mMutex;
++    std::condition_variable mReady;
++    Batch mPending;
++    bool mInitial = true;
++};
++
++}  // namespace arenaemu

@@ -1,7 +1,9 @@
-"""ArenaLab Emu v0.1.0 — hôte Windows pour l'émulateur Android."""
+"""ArenaLab Emu v0.2.0 — hôte Windows pour l'émulateur Android."""
+import argparse
 from pathlib import Path
 import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
@@ -39,8 +41,12 @@ def logo(c,x,y,scale):
         c.create_polygon(*[v for px,py in points for v in (x+(px+9*i)*scale,y+py*scale)],fill=color)
 
 class App:
-    def __init__(self,root,profile='portrait'):
+    view=False
+
+    def __init__(self,root,profile='portrait',*,view=False):
         self.root=root
+        self.view=view
+        self._dismiss=False
         self.profiles=runtime.profiles()
         self.choice=profile
         self.events=queue.SimpleQueue()
@@ -51,14 +57,27 @@ class App:
         self.viewport=None
         self.pressed=None
         self.last_seq=None
-        self.pic=None
-        root.title('ArenaLab Emu   /   0.1.0')
+        self.pic=self._back_pic=None
+        self._resize_due=None
+        self._active_until=self._stats_due=0.
+        self._stream_error=''
+        engine = runtime._config(profile)['engine']
+        badge = 'SDK Google' if engine == 'sdk' else 'ArenaLab 410001'
+        title=f'ArenaLab Emu   /   0.2.0   /   {badge}'
+        root.title(f'{title}   /   {profile.capitalize()}' if view else title)
         root.configure(bg=BG)
-        root.geometry('%dx%d'%(min(1160,root.winfo_screenwidth()-60),min(850,root.winfo_screenheight()-90)))
-        root.minsize(800,600)
+        if view:
+            p=self.profiles[profile]
+            w,h=Viewport.stream_size(root.winfo_screenwidth()-62,root.winfo_screenheight()-128,
+                                     p['width'],p['height'])
+            root.geometry(f'{max(360,w+2)}x{h+38}')
+            root.minsize(360,250)
+        else:
+            root.geometry('%dx%d'%(min(1160,root.winfo_screenwidth()-60),min(850,root.winfo_screenheight()-90)))
+            root.minsize(800,600)
         root.protocol('WM_DELETE_WINDOW',self.on_close)
         self.sidebar=s=tk.Frame(root,bg=SIDE,width=285)
-        s.pack(side='left',fill='y')
+        if not view:s.pack(side='left',fill='y')
         s.pack_propagate(False)
         header=tk.Frame(s,bg=SIDE)
         header.pack(fill='x',padx=20,pady=(20,1))
@@ -90,19 +109,28 @@ class App:
         self.message=label(s,'',13,MUTE,wraplength=233,justify='left')
         self.message.pack(fill='x',padx=20,pady=12)
         body=tk.Frame(root,bg=BG)
-        body.pack(side='right',fill='both',expand=True,padx=18,pady=14)
+        body.pack(side='right',fill='both',expand=True,padx=0 if view else 18,pady=0 if view else 14)
         bar=tk.Frame(body,bg=BG)
-        bar.pack(fill='x',pady=(0,10))
+        if not view:bar.pack(fill='x',pady=(0,10))
         self.title=label(bar,'',16,BRIGHT,True)
         self.title.pack(side='left')
-        self.state=label(bar,'●  Prêt',13,MINT,True)
-        self.state.pack(side='right')
         nav=tk.Frame(body,bg=BG)
-        nav.pack(side='bottom',pady=(13,0))
+        if view:
+            nav.configure(height=36)
+            nav.pack_propagate(False)
+            nav.pack(side='bottom',fill='x')
+            self.power=button(nav,'Arrêter',self.stop_view)
+            self.power.configure(font=face(12,True),padx=6,pady=5,fg=RED)
+            self.power.pack(side='right',padx=3)
+        else:
+            nav.pack(side='bottom',pady=(13,0))
+        self.state=label(nav if view else bar,'●  Prêt',11 if view else 13,MINT,True)
+        self.state.pack(side='right',padx=5 if view else 0)
         self.nav=[]
-        for t,k in [('Retour','back'),('Accueil','home'),('Applications','appswitch')]:
+        for t,k in [('Retour','back'),('Accueil','home'),('Récents' if view else 'Applications','appswitch')]:
             b=button(nav,t,lambda key=k:self.key(key))
-            b.pack(side='left',padx=4)
+            if view:b.configure(font=face(12,True),padx=7,pady=5)
+            b.pack(side='left',padx=2 if view else 4)
             self.nav.append(b)
         self.canvas=c=tk.Canvas(body,highlightthickness=1,highlightbackground=LINE,bg='#080f17')
         c.pack(fill='both',expand=True)
@@ -115,7 +143,25 @@ class App:
         root.bind('<Home>',lambda e:self.key('home'))
         self.select(self.choice)
         self.tick()
-        self.inspect_active()
+        # runtime.start reprend uniquement l'appareil demandé après contrôle de
+        # ses ports, de son processus, de son disque et du nom annoncé par ADB.
+        if view:self.toggle()
+        else:self.inspect_active()
+
+    def stop_view(self):
+        if self.busy:return
+        self.closing=self.info is not None
+        self.toggle()
+
+    def watch_view(self,stream):
+        """Après interruption du flux, fermer la vue dès que le profil disparaît."""
+        if self.screen is not stream or not self.view:return
+        try:
+            runtime.discovery(self.choice)
+        except (OSError,ValueError,RuntimeError):
+            self.on_close()
+            return
+        self.root.after(750,lambda:self.watch_view(stream))
 
     def inspect_active(self):
         def probe():
@@ -136,6 +182,7 @@ class App:
 
     def note(self,text,error=False):
         self.message.configure(text=str(text)[:240],fg=RED if error else MUTE)
+        if self.view and not self.screen:self.redraw()
 
     def update_controls(self):
         active=self.info is not None
@@ -184,20 +231,24 @@ class App:
     def attach(self,info):
         self.info=info
         p=self.profiles[self.choice]
-        scale=min(1.,960/max(p['width'],p['height']))
-        w,h=round(p['width']*scale),round(p['height']*scale)
+        w,h=Viewport.stream_size(self.canvas.winfo_width()-2,self.canvas.winfo_height()-2,
+                                 p['width'],p['height'])
+        self._active_until=time.monotonic()+.15
+        self._stats_due=0.
+        self._stream_error=''
         self.screen=Display(info,w,h)
         self.screen.start()
         self.canvas.delete('all')
         self.img=self.canvas.create_image(0,0,anchor='nw')
         self.note('Clic pour toucher, glisser pour balayer. Échap pour revenir en arrière.')
-        self.state.configure(text='●  Connecté',fg=MINT)
+        self.state.configure(text='●  Connexion' if self.view else '●  Connecté',fg=MINT)
         self.update_controls()
 
     def detach(self):
         if self.screen:self.screen.close()
         self.screen=None
-        self.viewport=self.pic=self.last_seq=None
+        self.viewport=self.pic=self._back_pic=self.last_seq=None
+        self._resize_due=None
         self.stats.configure(text='Hors ligne')
         self.transfer.configure(text='Aucun flux')
         self.redraw()
@@ -212,11 +263,19 @@ class App:
 
     def redraw(self,event=None):
         self.last_seq=None
-        if self.screen:return
+        if self.screen:
+            # Pendant le geste, réutiliser le flux courant. Un seul réabonnement
+            # redimensionne ensuite le flux côté AEMU.
+            self._resize_due=time.monotonic()+.18
+            return
         c=self.canvas
         c.delete('all')
         w,h=c.winfo_width(),c.winfo_height()
         if min(w,h)<50:return
+        if self.view:
+            c.create_text(w//2,h//2,text=self.message['text'],width=w-40,justify='center',
+                          fill=self.message['fg'],font=face(14))
+            return
         for x in range(w//2%36,w,36):
             for y in range(h//2%36,h,36):
                 c.create_rectangle(x,y,x+1,y+1,fill='#1b2c40',outline='')
@@ -234,26 +293,28 @@ class App:
 
     def press(self,e):
         point=self.point(e)
-        if point and not self.pressed:
+        if point and not self.pressed and self.screen.touch(*point,True):
+            self._active_until=time.monotonic()+.15
             self.pressed=point
-            self.screen.touch(*point,True)
 
     def drag(self,e):
         if not self.pressed:return
         point=self.point(e,True)
-        if point and point!=self.pressed:
+        if point and point!=self.pressed and self.screen.touch(*point,True):
             self.pressed=point
-            self.screen.touch(*point,True)
 
     def release(self,e=None):
         if not self.pressed:return
         point=(self.point(e,True) if e else None) or self.pressed
         self.pressed=None
-        if self.screen:self.screen.touch(*point,False)
+        if self.screen:
+            self._active_until=time.monotonic()+.15
+            self.screen.touch(*point,False)
 
     def key(self,key):
         if self.screen and not self.busy:
             self.release()
+            self._active_until=time.monotonic()+.15
             self.screen.key(key)
 
     def install(self):
@@ -270,28 +331,51 @@ class App:
         stream=self.screen
         if not stream:return
         if stream.error:
-            self.state.configure(text='●  Flux interrompu',fg=RED)
-            self.note(stream.error,True)
-            self.release()
+            if self._stream_error!=stream.error:
+                self._stream_error=stream.error
+                self.state.configure(text='●  Flux interrompu',fg=RED)
+                self.note(stream.error,True)
+                self.release()
+                if self.view:self.root.after(200,lambda:self.watch_view(stream))
             return
+        now=time.monotonic()
+        native=self.info
+        if self._resize_due is not None and now>=self._resize_due:
+            self._resize_due=None
+            cw,ch=self.canvas.winfo_width()-2,self.canvas.winfo_height()-2
+            if min(cw,ch)>1:
+                stream.resize(*Viewport.stream_size(cw,ch,native['width'],native['height']))
         data=stream.latest()
         if not data:return
         seq,w,h,rgb,age=data
+        if not self.view and now>=self._stats_due:
+            self._stats_due=now+.25
+            self.stats.configure(text=f"{stream.fps:.1f} images/s   ·   {age:.0f} ms")
+            self.transfer.configure(text=f"{stream.transport}   /   {w} × {h}")
         if seq==self.last_seq:return
-        self.last_seq=seq
+        self._active_until=now+.15
         cw,ch=self.canvas.winfo_width()-2,self.canvas.winfo_height()-2
         if min(cw,ch)<1:return
-        native=self.info
-        v=Viewport.fit(cw,ch,native['width'],native['height'])
-        self.viewport=Viewport(v.left+1,v.top+1,v.width,v.height,native['width'],native['height'])
+        v=Viewport.for_frame(cw,ch,native['width'],native['height'],w,h)
         im=Image.frombytes('RGB',(w,h),rgb)
-        if im.size!=(v.width,v.height):im=im.resize((v.width,v.height),Image.Resampling.BILINEAR)
-        pic=ImageTk.PhotoImage(im,master=self.canvas)
-        self.canvas.coords(self.img,v.left+1,v.top+1)
+        if im.size!=(v.width,v.height):
+            im=im.resize((v.width,v.height),Image.Resampling.BILINEAR)
+        # Alterner deux surfaces Tk. Éviter la réallocation par trame et la
+        # modification de l'image actuellement visible pendant le transfert.
+        pic=self._back_pic
+        if pic is not None and (pic.width(),pic.height())==im.size:
+            pic.paste(im)
+        else:
+            pic=ImageTk.PhotoImage(im,master=self.canvas)
+        viewport=Viewport(v.left+1,v.top+1,v.width,v.height,native['width'],native['height'])
+        if viewport!=self.viewport:
+            self.canvas.coords(self.img,viewport.left,viewport.top)
         self.canvas.itemconfigure(self.img,image=pic)
-        self.pic=pic
-        self.stats.configure(text=f"{stream.fps:.1f} images/s   ·   {age:.0f} ms")
-        self.transfer.configure(text=f"{stream.transport}   /   {w} × {h}")
+        self._back_pic,self.pic=self.pic,pic
+        if self.view and self.viewport is None:
+            self.state.configure(text='●  Connecté',fg=MINT)
+        self.viewport=viewport
+        self.last_seq=seq
 
     def tick(self):
         try:
@@ -301,6 +385,9 @@ class App:
                     self.note(value)
                     continue
                 self.busy=False
+                if self.view and self._dismiss:
+                    self.root.destroy()
+                    return
                 if kind=='done':
                     callback(value)
                     if self.closing and not self.info:return
@@ -313,9 +400,24 @@ class App:
         except Exception as e:
             self.note(e,True)
             self.update_controls()
-        self.root.after(16 if self.screen else 100,self.tick)
+        # Le délai de Tk s'ajoute au temps de rendu. Raccourcir l'attente tant
+        # que l'écran bouge et la relâcher quand le contenu devient statique.
+        active=self.pressed is not None or time.monotonic()<self._active_until
+        delay=(1 if active else 12) if self.screen else 100
+        self.root.after(delay,self.tick)
 
     def on_close(self):
+        if self.view:
+            # La croix détache uniquement le visuel. Laisser une éventuelle
+            # opération du lanceur finir avant de détruire la boucle Tk.
+            if self.busy:
+                self._dismiss=True
+                self.root.withdraw()
+                return
+            self.release()
+            self.detach()
+            self.root.destroy()
+            return
         if self.busy:
             self.note('Attendre la fin de l’opération en cours.')
             return
@@ -330,9 +432,13 @@ class App:
         self.detach()
         self.root.destroy()
 
-def main():
+def main(argv=None):
+    parser=argparse.ArgumentParser(description='Ouvrir ArenaLab Emu')
+    parser.add_argument('--view',action='store_true',help='Ouvrir uniquement l’écran et les commandes Android')
+    parser.add_argument('--profile',choices=runtime.profiles(),default='portrait',help='Profil Android à afficher')
+    args=parser.parse_args(argv)
     root=tk.Tk()
-    App(root)
+    App(root,args.profile,view=args.view)
     root.mainloop()
 
 if __name__=='__main__':main()
