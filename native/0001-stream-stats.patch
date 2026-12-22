@@ -1,0 +1,108 @@
+diff --git a/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/EmulatorService.cpp b/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/EmulatorService.cpp
+--- a/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/EmulatorService.cpp
++++ b/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/EmulatorService.cpp
+@@ -13,3 +13,5 @@
+ // limitations under the License.
++// Modified by ArenaLab contributors for opt-in stream timing (Apache-2.0).
+ #include "android/emulation/control/EmulatorService.h"
++#include "ArenaEmuStreamStats.h"
+ #include "android/avd/BugreportInfo.h"
+@@ -810,2 +812,8 @@
+                             ServerWriter<Image>* writer) override {
++        std::optional<arenaemu::StreamStats> stats;
++        if (System::get()->envGet("ARENAEMU_STREAM_STATS") == "1") {
++            stats.emplace(static_cast<unsigned>(request->display()),
++                          static_cast<int>(request->format()),
++                          request->transport().channel() == ImageTransport::MMAP);
++        }
+         SharedMemoryLibrary::LibraryEntry entry;
+@@ -889,5 +897,8 @@
+                 AEMU_SCOPED_TRACE("streamScreenshot::frame\r\n");
+-                frame += framesArrived;                Stopwatch sw;
++                frame += framesArrived;
++                if (stats) stats->onCapture(framesArrived);
++                Stopwatch sw;
+                 auto status = getScreenshot(context, request, &reply);
+                 if (status.error_code() == grpc::StatusCode::FAILED_PRECONDITION) {
++                    if (stats) stats->onPrecondition();
+                     entry.reset();
+@@ -931,4 +942,9 @@
+                     AEMU_SCOPED_TRACE("streamScreenshot::write");
++                    const auto beforeUs = stats ? sw.elapsedUs() : 0;
+                     clientAvailable = writer->Write(reply);
+-                    perfEstimator.addSample(sw.elapsedUs());
++                    const auto afterUs = sw.elapsedUs();
++                    perfEstimator.addSample(afterUs);
++                    if (stats) {
++                        stats->onWrite(clientAvailable, emptyFrame, beforeUs, afterUs);
++                    }
+                 }
+diff --git a/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/ArenaEmuStreamStats.h b/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/ArenaEmuStreamStats.h
+new file mode 100644
+--- /dev/null
++++ b/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/ArenaEmuStreamStats.h
+@@ -0,0 +1,64 @@
++// Copyright 2026 ArenaLab contributors
++// SPDX-License-Identifier: Apache-2.0
++#pragma once
++
++#include <cstdint>
++#include <cstdio>
++
++namespace arenaemu {
++
++// One owner per streamScreenshot RPC. No pixel data, handle or client ID.
++class StreamStats final {
++public:
++    StreamStats(unsigned display, int format, bool mapped)
++        : mDisplay(display), mFormat(format), mMapped(mapped) {}
++    StreamStats(const StreamStats&) = delete;
++    StreamStats& operator=(const StreamStats&) = delete;
++
++    void onCapture(std::uint64_t notifications) {
++        ++mAttempts;
++        mEvents += notifications;
++        if (notifications > 1) mCoalesced += notifications - 1;
++    }
++
++    void onPrecondition() { ++mPreconditions; }
++
++    void onWrite(bool ok, bool empty, std::uint64_t beforeUs,
++                 std::uint64_t afterUs) {
++        if (!ok) {
++            ++mWriteErrors;
++            return;
++        }
++        ++mWrites;
++        if (empty) ++mEmpty;
++        const auto writeUs = afterUs >= beforeUs ? afterUs - beforeUs : 0;
++        mPrepareUs += beforeUs;
++        mWriteUs += writeUs;
++        if (beforeUs > mPreparePeak) mPreparePeak = beforeUs;
++        if (writeUs > mWritePeak) mWritePeak = writeUs;
++    }
++
++    ~StreamStats() {
++        // One line even if gRPC exits early or the client cancels.
++        std::fprintf(stderr,
++                     "ARENAEMU_STREAM_STATS v=1 display=%u format=%d mmap=%d "
++                     "attempts=%llu events=%llu coalesced=%llu "
++                     "preconditions=%llu writes=%llu empty=%llu write_errors=%llu "
++                     "prepare_us=%llu prepare_peak_us=%llu "
++                     "write_us=%llu write_peak_us=%llu\n",
++                     mDisplay, mFormat, static_cast<int>(mMapped),
++                     mAttempts, mEvents, mCoalesced, mPreconditions,
++                     mWrites, mEmpty, mWriteErrors, mPrepareUs, mPreparePeak,
++                     mWriteUs, mWritePeak);
++    }
++
++private:
++    const unsigned mDisplay;
++    const int mFormat;
++    const bool mMapped;
++    unsigned long long mAttempts = 0, mEvents = 0, mCoalesced = 0;
++    unsigned long long mPreconditions = 0, mWrites = 0, mEmpty = 0, mWriteErrors = 0;
++    unsigned long long mPrepareUs = 0, mPreparePeak = 0, mWriteUs = 0, mWritePeak = 0;
++};
++
++}  // namespace arenaemu

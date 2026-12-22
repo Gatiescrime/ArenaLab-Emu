@@ -1,0 +1,17 @@
+/local/
+__pycache__/
+*.pyc
+*.log
+*.jsonl
+*.apk
+*.exe
+*.dll
+*.p12
+*.jks
+*.ini
+*.env*
+*.key
+*.png
+*.jpg
+*.zip
+.venv/
