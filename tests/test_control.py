@@ -66,9 +66,9 @@ class ClientTests(TestCase):
     def test_explicit_activity(self):
         item = {"action":"launch", "package":"lab.calibration"}
         with patch.object(runtime, "_require_name"), patch.object(runtime, "_adb") as adb:
-            adb.side_effect = ["priority=0\nlab.calibration/.Activity", "Status: ok"]
+            adb.side_effect = ["priority=0\nlab.calibration/.Activity", "Status: ok", "mCurrentFocus=Window{u0 lab.calibration/.Activity}"]
             self.assertTrue(self.ctrl.handle(item)["ok"])
-            self.assertEqual(adb.call_args.args[-2:], ("-n", "lab.calibration/.Activity"))
+            self.assertEqual(adb.call_args_list[1].args[-2:], ("-n", "lab.calibration/.Activity"))
             for answer in ("other.app/.Activity","lab.calibration/.Activity;exit",""):
                 adb.side_effect = [answer]
                 self.assertFalse(self.ctrl.handle(item)["ok"])

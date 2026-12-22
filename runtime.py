@@ -29,8 +29,14 @@ def profiles() -> dict[str, dict]:
                   cpu=4, ram=4096, gpu="host", api=36)
         for key, w, h, dpi in [
             ("portrait", 1080, 1920, 320), ("paysage", 1920, 1080, 320),
-            ("compact", 720, 1280, 240)]
+            ("compact", 720, 1280, 240), ("play", 720, 1280, 240)]
     }
+
+
+def _image(cfg):
+    if cfg["profile"] == "play":
+        return Path("system-images/android-36/google_apis_playstore/x86_64")
+    return _IMAGE
 
 
 def _config(profile):
@@ -86,8 +92,9 @@ def _prepare(cfg):
         "disk.dataPartition.size": "8G", "hw.lcd.vsync": 60,
         "hw.lcd.width": cfg["width"], "hw.lcd.height": cfg["height"],
         "hw.lcd.density": cfg["density"], "hw.initialOrientation": cfg["orientation"],
-        "image.sysdir.1": str(_IMAGE) + os.sep, "tag.id": "default",
-        "tag.display": "Default", "PlayStore.enabled": "false",
+        "image.sysdir.1": str(_image(cfg)) + os.sep, "tag.id": _image(cfg).parent.name,
+        "tag.display": "Google Play" if cfg["profile"]=="play" else "Default",
+        "PlayStore.enabled": "true" if cfg["profile"]=="play" else "false",
         "showDeviceFrame": "no", "fastboot.forceColdBoot": "yes",
     }
     # Only create brand-new descriptors. Never reset an existing profile.
@@ -270,7 +277,7 @@ def _launch(cfg):
 def start(profile: str, log=print) -> dict:
     cfg = _config(profile)
     sdk = Path(cfg["sdk"])
-    for f in (_adb_path(cfg), Path(cfg["engine_dir"]) / native.LAUNCHER, sdk / _IMAGE / "system.img"):
+    for f in (_adb_path(cfg), Path(cfg["engine_dir"]) / native.LAUNCHER, sdk / _image(cfg) / "system.img"):
         if not f.is_file():
             raise FileNotFoundError(f"SDK Android incomplet. Fichier requis : {f}")
     with _exclusive(cfg):

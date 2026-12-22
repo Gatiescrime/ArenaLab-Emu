@@ -40,6 +40,23 @@ def logo(c,x,y,scale):
         points=[(0,0),(7,0),(18,20),(11,20)]
         c.create_polygon(*[v for px,py in points for v in (x+(px+9*i)*scale,y+py*scale)],fill=color)
 
+class RenderBudget:
+    """Throttle only presentation during sustained overload, never Android input."""
+    def __init__(self):
+        self.until = 0.
+        self.slow = 0
+        self.last = 0.
+
+    def ready(self, now, pressed):
+        return pressed or now >= self.until or now-self.last >= 1/30
+
+    def record(self, start, end):
+        self.last = start
+        self.slow = min(6, self.slow+1) if end-start > .016 else max(0,self.slow-2)
+        if self.slow >= 6:
+            self.until = end+1.5
+
+
 class App:
     view=False
 
@@ -60,6 +77,7 @@ class App:
         self.pic=self._back_pic=None
         self._resize_due=None
         self._active_until=self._stats_due=0.
+        self.budget=RenderBudget()
         self._stream_error=''
         engine = runtime._config(profile)['engine']
         badge = 'SDK Google' if engine == 'sdk' else 'ArenaLab 410001'
@@ -352,7 +370,7 @@ class App:
             self._stats_due=now+.25
             self.stats.configure(text=f"{stream.fps:.1f} images/s   ·   {age:.0f} ms")
             self.transfer.configure(text=f"{stream.transport}   /   {w} × {h}")
-        if seq==self.last_seq:return
+        if seq==self.last_seq or not self.budget.ready(now,self.pressed is not None):return
         self._active_until=now+.15
         cw,ch=self.canvas.winfo_width()-2,self.canvas.winfo_height()-2
         if min(cw,ch)<1:return
@@ -376,6 +394,7 @@ class App:
             self.state.configure(text='●  Connecté',fg=MINT)
         self.viewport=viewport
         self.last_seq=seq
+        self.budget.record(now,time.monotonic())
 
     def tick(self):
         try:
@@ -396,7 +415,11 @@ class App:
                     self.note(value,True)
                 self.update_controls()
                 if kind=='error':self.state.configure(text='●  Vérifier',fg=RED)
-            self.frame()
+            # Keep the latest frame available for control without repainting a hidden window.
+            if self.root.winfo_ismapped():
+                self.frame()
+            elif self.screen and self.screen.error:
+                self.frame()
         except Exception as e:
             self.note(e,True)
             self.update_controls()
@@ -404,7 +427,8 @@ class App:
         # que l'écran bouge et la relâcher quand le contenu devient statique.
         active=self.pressed is not None or time.monotonic()<self._active_until
         delay=(1 if active else 12) if self.screen else 100
-        self.root.after(delay,self.tick)
+        if self.pressed is None and time.monotonic()<self.budget.until:delay=max(delay,5)
+        self.root.after(delay if self.root.winfo_ismapped() else 100,self.tick)
 
     def on_close(self):
         if self.view:

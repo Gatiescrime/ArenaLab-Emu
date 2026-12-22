@@ -60,8 +60,8 @@ class RuntimeTests(unittest.TestCase):
     def test_profiles_unique_and_immutable(self):
         specs = r.profiles()
         sizes = [(s["width"], s["height"], s["density"]) for s in specs.values()]
-        self.assertEqual(sizes, [(1080, 1920, 320), (1920, 1080, 320), (720, 1280, 240)])
-        self.assertEqual(len(set(s["avd"] for s in specs.values())), 3)
+        self.assertEqual(sizes, [(1080, 1920, 320), (1920, 1080, 320), (720, 1280, 240), (720, 1280, 240)])
+        self.assertEqual(len(set(s["avd"] for s in specs.values())), 4)
         specs["portrait"]["width"] = 1
         self.assertEqual(r.profiles()["portrait"]["width"], 1080)
         for func in (r.status, r.start, r.stop, r.discovery):
@@ -79,7 +79,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(ini["hw.ramSize"], "4096")
             self.assertEqual(ini["hw.lcd.height"], str(cfg["height"]))
             self.assertEqual(ini["hw.lcd.width"], str(cfg["width"]))
-            self.assertEqual(ini["PlayStore.enabled"], "false")
+            self.assertEqual(ini["PlayStore.enabled"], "true" if key=="play" else "false")
             marker = device / "userdata.img"
             marker.write_bytes(b"persist")
             r._prepare(cfg)

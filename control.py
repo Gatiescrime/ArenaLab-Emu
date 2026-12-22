@@ -153,7 +153,15 @@ class Control:
             result = runtime._adb(info, "shell", "am", "start", "-W", *intent, "-n", component)
             if "Status: ok" not in result.splitlines():
                 raise Invalid("Application indisponible ou démarrage non confirmé")
-            return {"package":pkg}
+            # ActivityManager can acknowledge an activity before its native code fails.
+            time.sleep(2)
+            for attempt in range(3):
+                windows=runtime._adb(info,"shell","dumpsys","window")
+                if any("mCurrentFocus=" in line and " "+pkg+"/" in line for line in windows.splitlines()):
+                    return {"package":pkg}
+                if attempt<2:
+                    time.sleep(.5)
+            raise Invalid("Application absente du premier plan après démarrage")
         name=data.get("path")
         if not isinstance(name,str) or not re.match(r"^[A-Za-z]:[\\/]",name) or ":" in name[2:]:
             raise Invalid("Chemin local absolu requis")

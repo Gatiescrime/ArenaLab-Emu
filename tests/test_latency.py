@@ -208,6 +208,8 @@ class Window(unittest.TestCase):
     def setUp(self):
         self.ui = ui = app.App.__new__(app.App)
         ui.info = INFO
+        from app import RenderBudget
+        ui.budget = RenderBudget()
         ui.canvas = Mock()
         ui.canvas.winfo_width.return_value = 205
         ui.canvas.winfo_height.return_value = 169
