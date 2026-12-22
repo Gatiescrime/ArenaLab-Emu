@@ -234,6 +234,7 @@ def status(profile: str) -> dict:
         ready = _server_ready(cfg, ports)
         if _AVD_PORTS & ports.keys():
             _discovery(cfg, ports)
+            cfg["instance_pid"] = ports[_GRPC]
             cfg["running"] = True
             if not ready:
                 raise RuntimeError("Serveur ADB dédié absent. Relancer le profil pour le rétablir.")
@@ -306,16 +307,19 @@ def start(profile: str, log=print) -> dict:
                 raise RuntimeError(f"Échec du lancement AEMU ({proc.returncode}). Vérifier WHPX et le GPU.")
             state = status(profile)
             if state["booted"]:
+                state["started_here"] = not existing
                 log("Android prêt")
                 return state
             time.sleep(1)
         raise TimeoutError(state["error"] or "Démarrage Android non confirmé après 300 s.")
 
 
-def stop(profile: str) -> None:
+def stop(profile: str, *, expected_pid=None) -> None:
     cfg = _config(profile)
     with _exclusive(cfg):
         ports = _listeners()
+        if expected_pid is not None and ports.get(_GRPC) != expected_pid:
+            return
         if not _AVD_PORTS & ports.keys():
             return
         _discovery(cfg, ports)

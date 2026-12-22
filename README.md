@@ -1,8 +1,30 @@
 # ArenaLab Emu
 
-Un environnement Android pour tester des applications et des jeux sur Windows. Une fenêtre, trois appareils virtuels persistants, un écran RGB et des commandes locales. Interface en français.
+Un environnement Android pour tester des applications et des jeux sur Windows. Une fenêtre, quatre profils persistants, un écran RGB et des commandes locales. Interface en français.
 
-**Version 0.2.0 expérimentale** · [Licence MIT](LICENSE) · [Instrumentation native facultative](native/README.md)
+**Version 0.3.0 expérimentale** · [Licence MIT](LICENSE) · [Instrumentation native facultative](native/README.md)
+
+## Démarrage rapide
+
+1. Sur Windows x64, préparer PowerShell 7, Python 3.13 x64 avec Tcl/Tk, curl, la virtualisation et Windows Hypervisor Platform.
+2. Télécharger le [ZIP v0.3.0](https://github.com/Gatiescrime/ArenaLab-Emu/archive/refs/tags/v0.3.0.zip), le décompresser dans un dossier court et lancer **Installer.cmd**. Lire la licence du SDK Android avant de confirmer. L’installation complète télécharge environ 3,2 Go d’archives Android en plus des dépendances Python. Prévoir de la place pour les images décompressées et les données des profils.
+3. **Vue-Play.cmd** ouvre Android avec le Play Store. **ArenaLab-Emu.cmd** donne accès aux quatre profils, aux réglages de la fenêtre et à l’installation d’un APK local. Les applications, sauvegardes et comptes restent sur chaque ordinateur.
+
+Le moteur officiel du SDK est utilisé sur un PC neuf. Le [guide de compilation locale](native/BUILD.md) permet ensuite de reconstruire le moteur ArenaLab 410001 à partir des 44 révisions épinglées. Aucun binaire Android ou jeu n’est inclus.
+
+## Une seule application à l’écran
+
+Pour une application déjà installée, remplacer l’identifiant dans cette commande.
+
+```powershell
+.\local\venv\Scripts\python.exe -B -X utf8 app.py --profile play --app com.exemple.application
+```
+
+La fenêtre attend la confirmation du premier plan, masque les commandes de téléphone et suit l’application sélectionnée. Échap envoie Retour. Réduire la fenêtre suspend le flux de ce client et libère ses images. Android continue à tourner. Fermer la fenêtre arrête uniquement le profil créé par ce lancement. Un profil déjà actif est conservé. Un arrêt brutal du processus Windows peut laisser le profil en cours.
+
+Le contrôle périodique du premier plan peut laisser apparaître brièvement une transition ou une boîte de dialogue. Après deux absences consécutives, la fenêtre se ferme. Il ne s’agit pas d’un verrouillage Android. Pour autoriser une demande système ou changer d’application, utiliser la vue complète.
+
+**Clash-Royale.cmd** cible le paquet installé sur Play. La version 17.456.261206 testée quitte au chargement natif sur l’image Android 16 de référence, avec les deux moteurs. Ce raccourci ne télécharge aucun jeu et la compatibilité n’est pas acquise.
 
 ## Vue compacte et contrôle
 
@@ -26,7 +48,7 @@ Les gestes utilisent les coordonnées natives de l’appareil, avec l’origine 
 
 ## Architecture
 
-ArenaLab utilise le moteur [Android Emulator](https://android.googlesource.com/platform/external/qemu/+/refs/heads/emu-main-dev/README.md) du SDK Google. Le programme Windows gère lui-même les profils, la durée de vie de l’appareil, la réception des images et les gestes. Il fonctionne sans lancer Android Studio. Le binaire de virtualisation et l’image Android AOSP sont téléchargés séparément sur le poste.
+ArenaLab utilise le moteur [Android Emulator](https://android.googlesource.com/platform/external/qemu/+/refs/heads/emu-main-dev/README.md) du SDK Google. Le programme Windows gère lui-même les profils, la durée de vie de l’appareil, la réception des images et les gestes. Il fonctionne sans lancer Android Studio. Le binaire de virtualisation et les images Android sont téléchargés séparément sur le poste.
 
 | Composant | Rôle |
 |---|---|
@@ -44,22 +66,26 @@ Prérequis — PowerShell 7, Python 3.13 x64 avec Tcl/Tk, curl, virtualisation 
 Cloner le dépôt dans un dossier court, puis consulter la [licence du SDK Android](https://developer.android.com/studio/terms). Exécuter la commande suivante uniquement après acceptation de cette licence.
 
 ```powershell
-git clone https://github.com/Gatiescrime/ArenaLab-Emu.git
+git clone --branch v0.3.0 https://github.com/Gatiescrime/ArenaLab-Emu.git
 Set-Location ArenaLab-Emu
-.\Installer.ps1 -LicenceSdkAcceptee
+.\Installer.ps1 -LicenceSdkAcceptee -Play
 .\ArenaLab-Emu.cmd
 ```
+
+Pour limiter l’installation au profil Play, remplacer `-Play` par `-PlayOnly`. Sans ces options, seuls les profils AOSP sont préparés. Le profil Play utilise l’image Google Play Android 16 révision 7. Le sélecteur conserve les quatre profils même si une seule image a été installée.
+
+`-Archives` accepte un dossier contenant les ZIP Google sous leurs noms d’origine. `-PlayArchive` permet de désigner son ZIP séparément. `-Offline` coupe les téléchargements de l’installateur et nécessite aussi toutes les roues Python dans le dossier des archives, ou des dépendances déjà installées. L’installateur vérifie les tailles et empreintes des ZIP avant extraction. Les fichiers d’un SDK existant sont contrôlés sans nouvelle extraction.
 
 Si le SDK est déjà présent, utiliser `.\Installer.ps1 -Sdk $env:ANDROID_HOME -LicenceSdkAcceptee` avec un chemin valide. L’installation de référence utilise Android Emulator 37.3.10, platform-tools 37.0.3 et l’image `system-images;android-36;default;x86_64` révision 2. Le fichier `emulator/lib/emulator_controller.proto` du SDK est nécessaire. Le code Python correspondant est généré localement.
 
 ## Utilisation
 
-1. Choisir **Portrait** (1 080 × 1 920), **Paysage** (1 920 × 1 080) ou **Compact** (720 × 1 280). Un seul profil fonctionne à la fois. Chaque profil possède son propre stockage.
+1. Choisir **Portrait** (1 080 × 1 920), **Paysage** (1 920 × 1 080), **Compact** ou **Play** (720 × 1 280). Un seul profil fonctionne à la fois. Chaque profil possède son propre stockage.
 2. Cliquer sur **Démarrer**. Attendre la fin du démarrage à froid puis interagir avec l’écran Android. Cliquer pour toucher, glisser pour effectuer un balayage, utiliser Échap pour revenir en arrière et la touche Début pour rejoindre l’accueil.
 3. **Installer un APK** permet de choisir un paquet Android local de confiance. L’utilisateur confirme le fichier et le profil. Ouvrir ensuite l’application dans Android.
 4. **Arrêter** ferme le profil. Fermer la fenêtre propose de garder l’appareil en arrière-plan ou de l’arrêter. Les données persistent entre les sessions.
 
-L’image AOSP fournie ne contient ni Play Store ni services Google. Cette première version vise les APK compatibles x86_64 ou indépendants de l’architecture. Elle utilise un contact tactile, sans audio. Les jeux qui imposent une autre orientation, exigent des composants propriétaires ou emploient du multitouch peuvent présenter des limites. Choisir le profil adapté avant le démarrage.
+L’image AOSP ne contient ni Play Store ni services Google. Cette version vise les APK compatibles x86_64 ou indépendants de l’architecture. Elle utilise un contact tactile, sans audio. Les jeux qui imposent une autre orientation, exigent des composants propriétaires ou emploient du multitouch peuvent présenter des limites. Choisir le profil adapté avant le démarrage.
 
 ## Choix techniques
 
@@ -75,7 +101,7 @@ Le client contrôle les ports et les processus de l’instance avant de la repre
 .\local\venv\Scripts\python.exe -B -X utf8 -m unittest discover -q
 ```
 
-Le profil Portrait a fait l’objet d’un essai d’intégration sur matériel Windows avec Android 16 AOSP. Démarrage, chargement d’un APK de calibration, lecture de la mémoire partagée, trois touchers, accueil, vue des applications récentes et arrêt de l’appareil ont été observés. Les deux autres profils sont couverts par des tests de rendu synthétique. Le changement d’orientation forcé par une application et le repli vidéo sur un appareil qui refuse la mémoire partagée restent à vérifier.
+Le profil Portrait a fait l’objet d’un essai d’intégration sur matériel Windows avec Android 16 AOSP. Démarrage, chargement d’un APK de calibration, lecture de la mémoire partagée, trois touchers, accueil, vue des applications récentes et arrêt de l’appareil ont été observés. Le profil Play a été testé en fenêtre mono-application sur une mire Android avec deux réductions, deux reprises et un arrêt automatique. Compact et Paysage sont couverts par des tests de rendu synthétique. Le changement d’orientation forcé par une application et le repli vidéo sur un appareil qui refuse la mémoire partagée restent à vérifier.
 
 Les tests hors ligne vérifient les conversions de coordonnées, les trois formats de fenêtre, l’identification des processus, la gestion des ports, les commandes tactiles, les échecs du flux et la validation des archives. Un bureau Windows avec Tk est nécessaire pour le test de la fenêtre. La [procédure C++](native/README.md) est indépendante. L’installateur standard utilise l’émulateur officiel, sans le correctif C++.
 

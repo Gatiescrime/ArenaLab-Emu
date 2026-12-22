@@ -132,6 +132,8 @@ class RuntimeTests(unittest.TestCase):
                                 Mock(returncode=0, stdout="1\n")]
         result = r.start("portrait", log=lambda msg: None)
         self.assertTrue(result["running"] and result["booted"])
+        self.assertFalse(result["started_here"])
+        self.assertEqual(result["instance_pid"], self.live[r._GRPC])
         self.assertNotIn("test-sentinel", repr(result))
         self.launch.assert_not_called()
 
@@ -144,7 +146,9 @@ class RuntimeTests(unittest.TestCase):
         self.run.side_effect = [Mock(returncode=0, stdout=""),
                                 Mock(returncode=0, stdout=self.cfg["avd"] + "\nOK\n"),
                                 Mock(returncode=0, stdout="1\n")]
-        self.assertTrue(r.start("portrait", log=lambda msg: None)["booted"])
+        result = r.start("portrait", log=lambda msg: None)
+        self.assertTrue(result["booted"] and result["started_here"])
+        self.assertEqual(result["instance_pid"], self.live[r._GRPC])
         cmd = self.launch.call_args.args[0]
         self.assertTrue({"-no-window", "-grpc-use-token", "5610", "8560"}.issubset(cmd))
         self.assertNotIn("-wipe-data", cmd)
@@ -155,6 +159,11 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(os.environ["ANDROID_SERIAL"], "foreign")
         for command in self.run.call_args_list:
             self.assertEqual(command.args[0][1:3], ["-P", "5041"])
+
+    def test_replacement_is_left_running(self):
+        self.listeners.return_value = self.live
+        r.stop("portrait", expected_pid=self.live[r._GRPC]+1)
+        self.run.assert_not_called()
 
     def test_wrong_name_never_killed(self):
         self.listeners.return_value = self.live

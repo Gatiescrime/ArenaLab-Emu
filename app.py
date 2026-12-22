@@ -1,4 +1,4 @@
-"""ArenaLab Emu v0.2.0 — hôte Windows pour l'émulateur Android."""
+"""ArenaLab Emu v0.3.0 — hôte Windows pour l'émulateur Android."""
 import argparse
 from pathlib import Path
 import queue
@@ -59,10 +59,17 @@ class RenderBudget:
 
 class App:
     view=False
+    package=None
 
-    def __init__(self,root,profile='portrait',*,view=False):
+    def __init__(self,root,profile='portrait',*,view=False,package=None):
         self.root=root
-        self.view=view
+        self.package=package
+        self.view=view=view or package is not None
+        if package is not None:
+            self._solo_hidden=self._solo_paused=False
+            self._epoch=self._misses=0
+            self._end=threading.Event()
+            self._probe=threading.Event()
         self._dismiss=False
         self.profiles=runtime.profiles()
         self.choice=profile
@@ -81,15 +88,20 @@ class App:
         self._stream_error=''
         engine = runtime._config(profile)['engine']
         badge = 'SDK Google' if engine == 'sdk' else 'ArenaLab 410001'
-        title=f'ArenaLab Emu   /   0.2.0   /   {badge}'
+        title=f'ArenaLab Emu   /   0.3.0   /   {badge}'
+        if package is not None:title=f'{package}   /   {badge}'
         root.title(f'{title}   /   {profile.capitalize()}' if view else title)
         root.configure(bg=BG)
         if view:
             p=self.profiles[profile]
             w,h=Viewport.stream_size(root.winfo_screenwidth()-62,root.winfo_screenheight()-128,
                                      p['width'],p['height'])
-            root.geometry(f'{max(360,w+2)}x{h+38}')
-            root.minsize(360,250)
+            if package is not None:
+                root.geometry(f'{w+2}x{h+2}')
+                root.minsize(180,240)
+            else:
+                root.geometry(f'{max(360,w+2)}x{h+38}')
+                root.minsize(360,250)
         else:
             root.geometry('%dx%d'%(min(1160,root.winfo_screenwidth()-60),min(850,root.winfo_screenheight()-90)))
             root.minsize(800,600)
@@ -136,7 +148,7 @@ class App:
         if view:
             nav.configure(height=36)
             nav.pack_propagate(False)
-            nav.pack(side='bottom',fill='x')
+            if package is None:nav.pack(side='bottom',fill='x')
             self.power=button(nav,'Arrêter',self.stop_view)
             self.power.configure(font=face(12,True),padx=6,pady=5,fg=RED)
             self.power.pack(side='right',padx=3)
@@ -158,13 +170,62 @@ class App:
         c.bind('<ButtonRelease-1>',self.release)
         root.bind('<FocusOut>',lambda event:self.release() if event.widget==root else None)
         root.bind('<Escape>',lambda e:self.key('back'))
-        root.bind('<Home>',lambda e:self.key('home'))
+        if package is None:
+            root.bind('<Home>',lambda e:self.key('home'))
+        else:
+            root.bind('<Unmap>',lambda e:self.visibility(e,False))
+            root.bind('<Map>',lambda e:self.visibility(e,True))
         self.select(self.choice)
         self.tick()
         # runtime.start reprend uniquement l'appareil demandé après contrôle de
         # ses ports, de son processus, de son disque et du nom annoncé par ADB.
         if view:self.toggle()
         else:self.inspect_active()
+
+    def visibility(self,event,visible):
+        if event.widget is not self.root or self._solo_hidden == (not visible):return
+        self._solo_hidden=not visible
+        self._epoch+=1
+        self._misses=0
+        if not self.screen:return
+        if visible:
+            # Contrôler le premier plan avant d'accepter de nouvelles images.
+            self._probe.set()
+        else:
+            self._pause_solo(True)
+
+    def _pause_solo(self,paused):
+        if not self.screen or self._solo_paused==paused:return
+        self._solo_paused=paused
+        if paused:
+            self.release()
+            self.canvas.itemconfigure(self.img,image='')
+            self.viewport=self.pic=self._back_pic=self.last_seq=None
+        else:
+            self.budget=RenderBudget()
+            self._active_until=time.monotonic()+.2
+        self.screen.set_visible(not paused)
+
+    def _monitor(self,info):
+        while not self._end.is_set():
+            self._probe.wait(4. if self._solo_hidden else 1.5)
+            self._probe.clear()
+            if self._end.is_set():return
+            epoch=self._epoch
+            try:present=self._foreground(info,self.package)
+            except Exception:present=False
+            self.events.put(('presence',epoch,present))
+
+    def _presence(self,epoch,present):
+        if not self.screen or self.closing or self._epoch!=epoch:return
+        self._misses=0 if present else self._misses+1
+        self._pause_solo(self._solo_hidden or not present)
+        if self._misses>=2:
+            self.root.after_idle(self.on_close)
+
+    def _stop_owned(self,info):
+        if info and info.get('started_here') and info.get('instance_pid'):
+            runtime.stop(self.choice,expected_pid=info['instance_pid'])
 
     def stop_view(self):
         if self.busy:return
@@ -243,7 +304,20 @@ class App:
             self.work(lambda:runtime.stop(self.choice),self.stopped,'Arrêt de l’appareil…')
         else:
             def boot():
-                return runtime.start(self.choice,log=lambda text:self.events.put(('note',None,text)))
+                info=runtime.start(self.choice,log=lambda text:self.events.put(('note',None,text)))
+                if self.package is not None and not self._dismiss:
+                    try:
+                        from single_app import launch, is_foreground
+                        self._foreground=is_foreground
+                        self.events.put(('note',None,f'Ouverture de {self.package}…'))
+                        launch(info,self.package)
+                    except Exception as exc:
+                        reason=f'Ouverture impossible de {self.package}. {exc}'
+                        try:self._stop_owned(info)
+                        except Exception:
+                            raise RuntimeError(reason+' Arrêt d’Android non confirmé.') from exc
+                        raise RuntimeError(reason) from exc
+                return info
             self.work(boot,self.attach,'Démarrage à froid. Le premier lancement peut prendre plusieurs minutes.')
 
     def attach(self,info):
@@ -255,12 +329,17 @@ class App:
         self._stats_due=0.
         self._stream_error=''
         self.screen=Display(info,w,h)
+        if self.package is not None and self._solo_hidden:
+            self._solo_paused=True
+            self.screen.set_visible(False)
         self.screen.start()
         self.canvas.delete('all')
         self.img=self.canvas.create_image(0,0,anchor='nw')
         self.note('Clic pour toucher, glisser pour balayer. Échap pour revenir en arrière.')
         self.state.configure(text='●  Connexion' if self.view else '●  Connecté',fg=MINT)
         self.update_controls()
+        if self.package is not None:
+            threading.Thread(target=self._monitor,args=(info,),name='AEMU-application',daemon=True).start()
 
     def detach(self):
         if self.screen:self.screen.close()
@@ -330,10 +409,13 @@ class App:
             self.screen.touch(*point,False)
 
     def key(self,key):
+        if self.package is not None and (key!='back' or self._solo_paused):return
         if self.screen and not self.busy:
             self.release()
             self._active_until=time.monotonic()+.15
             self.screen.key(key)
+            if self.package is not None:
+                self.root.after(200,self._probe.set)
 
     def install(self):
         if not self.screen or self.busy:return
@@ -355,7 +437,13 @@ class App:
                 self.note(stream.error,True)
                 self.release()
                 if self.view:self.root.after(200,lambda:self.watch_view(stream))
+                if self.package is not None:
+                    self.canvas.delete('all')
+                    self.viewport=None
+                    self.canvas.create_text(self.canvas.winfo_width()//2,self.canvas.winfo_height()//2,
+                                            text=stream.error,fill=RED,width=self.canvas.winfo_width()-20)
             return
+        if self.package is not None and self._solo_paused:return
         now=time.monotonic()
         native=self.info
         if self._resize_due is not None and now>=self._resize_due:
@@ -403,14 +491,25 @@ class App:
                 if kind=='note':
                     self.note(value)
                     continue
+                if kind=='presence':
+                    self._presence(callback,value)
+                    continue
                 self.busy=False
                 if self.view and self._dismiss:
+                    if self.package is not None and kind=='done' and value:
+                        self.info=value
+                        self._dismiss=False
+                        self.root.after_idle(self.on_close)
+                        continue
                     self.root.destroy()
                     return
                 if kind=='done':
                     callback(value)
                     if self.closing and not self.info:return
                 else:
+                    if self.package is not None and self.closing:
+                        self.info=None
+                        self.root.deiconify()
                     self.closing=False
                     self.note(value,True)
                 self.update_controls()
@@ -431,6 +530,23 @@ class App:
         self.root.after(delay if self.root.winfo_ismapped() else 100,self.tick)
 
     def on_close(self):
+        if self.package is not None:
+            if self.closing:return
+            self._end.set()
+            self._probe.set()
+            self.root.withdraw()
+            if self.busy:
+                self._dismiss=True
+                return
+            self.release()
+            self.detach()
+            info=self.info
+            if info and info.get('started_here') and info.get('instance_pid'):
+                self.closing=True
+                self.work(lambda:self._stop_owned(info),self.stopped,'Arrêt d’Android…')
+            else:
+                self.root.destroy()
+            return
         if self.view:
             # La croix détache uniquement le visuel. Laisser une éventuelle
             # opération du lanceur finir avant de détruire la boucle Tk.
@@ -458,11 +574,15 @@ class App:
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description='Ouvrir ArenaLab Emu')
-    parser.add_argument('--view',action='store_true',help='Ouvrir uniquement l’écran et les commandes Android')
-    parser.add_argument('--profile',choices=runtime.profiles(),default='portrait',help='Profil Android à afficher')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--view',action='store_true',help='Ouvrir uniquement l’écran et les commandes Android')
+    mode.add_argument('--app',metavar='PACKAGE',help='Ouvrir une application seule dans sa fenêtre')
+    parser.add_argument('--profile',choices=runtime.profiles(),help='Profil Android à afficher')
     args=parser.parse_args(argv)
+    if args.app is not None and not args.app.strip():parser.error('Paquet Android manquant')
     root=tk.Tk()
-    App(root,args.profile,view=args.view)
+    if args.app is not None:App(root,args.profile or 'play',package=args.app)
+    else:App(root,args.profile or 'portrait',view=args.view)
     root.mainloop()
 
 if __name__=='__main__':main()

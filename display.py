@@ -92,6 +92,7 @@ class Display:
         self.native = (int(info['width']), int(info['height']))
         self._target = (width, height)
         self._restart = False
+        self._suspended = False
         self._pixel_limit = max(width * height, 960 * 960)
         if min(width, height, *self.native) < 1 or width * height > 16_777_216:
             raise ValueError('Dimensions de rendu hors limites.')
@@ -125,6 +126,23 @@ class Display:
             self._target = (width, height)
             self._restart = True
             active = self._stream
+        if active is not None:
+            active.cancel()
+        return True
+
+    def set_visible(self, visible):
+        """Suspendre les pixels sans déconnecter le canal des entrées."""
+        with self._cv:
+            if self._stop or self._suspended == (not visible):
+                return False
+            if not visible and self._down is not None:
+                self.touch(*self._down, False)
+            self._suspended = not visible
+            self._restart = True
+            self._last = None
+            self._times.clear()
+            active = self._stream
+            self._cv.notify_all()
         if active is not None:
             active.cancel()
         return True
@@ -339,6 +357,9 @@ class Display:
         shared = os.name == 'nt'
         while not self._stop:
             with self._cv:
+                self._cv.wait_for(lambda: self._stop or not self._suspended)
+                if self._stop:
+                    return
                 self.width, self.height = self._target
                 self._restart = False
             try:
